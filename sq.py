@@ -263,7 +263,16 @@ def date_riferimento(oggi):
     MTD: con la serie ferma al 31.07, a settembre l'MTD usciva su quaranta giorni."""
     m = date(oggi.year, oggi.month, 1) - timedelta(days=1)
     q = date(oggi.year, 3 * ((oggi.month - 1) // 3) + 1, 1) - timedelta(days=1)
-    return {'MTD': m.isoformat(), 'QTD': q.isoformat(),
+    # 1A: dodici mesi esatti indietro. La serie e fatta di punti di fine mese e non e
+    # continua — da gennaio a maggio 2026 non ce ne sono — quindi il punto esatto puo
+    # mancare: calc() accetta il piu vicino entro venti giorni e altrimenti scrive un
+    # trattino. Meglio una colonna vuota che un periodo che non e un anno.
+    try:
+        a = date(oggi.year - 1, oggi.month, oggi.day)
+    except ValueError:                       # 29 febbraio
+        a = date(oggi.year - 1, oggi.month, 28)
+    return {'1A': a.isoformat(),
+            'MTD': m.isoformat(), 'QTD': q.isoformat(),
             'YTD': date(oggi.year - 1, 12, 31).isoformat()}
 
 
@@ -285,9 +294,19 @@ def periodi(B, tot_eur, rif, oggi):
         f = FD.get(key, 0.0)
         base = v0 + f * 0.5
         idx = s[ult]['idx'] * (1 + (val_oggi - v0 - f) / base) if base else s[ult]['idx']
-        def da(d):
-            return (idx / s[d]['idx'] - 1) if d in s else None
-        return {x: da(RIF[x]) for x in ('MTD', 'QTD', 'YTD')} | {'idx': idx}
+        def da(d, tol=0):
+            """Il punto esatto, o — solo per 1A — il piu vicino entro `tol` giorni."""
+            if d in s:
+                return idx / s[d]['idx'] - 1
+            if tol:
+                t = date.fromisoformat(d)
+                vic = [g for g in s if abs((date.fromisoformat(g) - t).days) <= tol]
+                if vic:
+                    g = min(vic, key=lambda g: abs((date.fromisoformat(g) - t).days))
+                    return idx / s[g]['idx'] - 1
+            return None
+        return ({'1A': da(RIF['1A'], 20)}
+                | {x: da(RIF[x]) for x in ('MTD', 'QTD', 'YTD')} | {'idx': idx})
 
     out = {'TOT': calc('TOT', tot_eur)}
     for v, b in B.items():
@@ -353,7 +372,7 @@ body{background:var(--plane);color:var(--ink);font:400 15px/1.45 -apple-system,B
 .hero small{font-size:16px;font-weight:500;color:var(--ink-2);letter-spacing:0}
 .delta{display:flex;align-items:center;gap:7px;font-size:14.5px;font-weight:600;flex-wrap:wrap}
 .chip{font-size:11px;font-weight:600;padding:2.5px 7px;border-radius:6px;background:var(--surface-2);color:var(--ink-2)}
-.accr{display:flex;justify-content:space-between;margin-top:9px;padding-top:9px;border-top:1px solid var(--grid);font-size:11.5px;color:var(--muted)}
+.accr{display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-top:9px;padding-top:9px;border-top:1px solid var(--grid);font-size:11.5px;color:var(--muted)}
 .irr{display:flex;align-items:baseline;gap:12px;margin-top:11px;padding:10px 12px;
      background:var(--surface-2);border-radius:10px}
 .irrv{font-size:26px;font-weight:700;letter-spacing:-.6px;line-height:1;white-space:nowrap}
@@ -387,6 +406,10 @@ td:first-child,th:first-child{text-align:left;padding-left:0;white-space:normal;
 .eur td:first-child{padding-left:13px;position:relative}
 .eur td:first-child::before{content:"";position:absolute;left:2px;top:50%;width:4px;height:1px;background:var(--rule)}
 .w{font-size:9px;color:var(--muted)}
+.riep th,.riep td{font-size:10px;padding:4px 0 4px 2px}
+.riep td:first-child,.riep th:first-child{width:28%}
+.riep1 td:first-child,.riep1 th:first-child{width:23%}
+.riep .tot td{font-size:10.5px}
 .foot{display:flex;justify-content:space-between;font-size:10px;color:var(--muted);
       margin-top:9px;padding-top:8px;border-top:1px solid var(--grid)}
 .bar{display:flex;height:24px;border-radius:6px;overflow:hidden;gap:2px;margin:9px 0 8px}
@@ -414,6 +437,7 @@ h2{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--mute
       background:var(--s4);color:#1a1a19;margin-left:5px;vertical-align:1px}
 .tw{overflow-x:auto;margin:0 -14px;padding:0 14px;-webkit-overflow-scrolling:touch}
 .tw table{min-width:430px}
+.tw table.riep{min-width:0}
 .alr{background:var(--surface-2)}
 .al{display:flex;align-items:flex-start;gap:7px;font-size:11.5px;color:var(--ink-2);padding:3px 0}
 .adot{width:7px;height:7px;border-radius:50%;flex:none;margin-top:5px}
@@ -443,7 +467,7 @@ def scheda(v, b, tot_eur, per, cmt=''):
 <span class="vtot num">{f(b['val_eur'])} <span style="font-size:11px;color:var(--ink-2);font-weight:500">EUR</span></span></div>
 <div class="vsub"><span class="num">{f(b['val'])} {v} · {b['val_eur']/tot_eur*100:.1f}% del patrimonio</span>
 <span class="num {k(b['d_loc'])}">{'▲' if b['d_loc']>=0 else '▼'} {p(b['d_loc'])}%</span></div>
-<div class="tw"><table class="num"><tr><th></th><th>Valore {v}</th>{'<th>A mercato</th>' if abs(b.get('dmkt') or 0) > 0.005 else ''}<th>Inizio</th><th>1G</th><th>MTD</th><th>QTD</th><th>YTD</th></tr>''']
+<div class="tw"><table class="num riep"><tr><th></th><th>Valore {v}</th>{'<th>A mercato</th>' if abs(b.get('dmkt') or 0) > 0.005 else ''}<th>Inizio</th><th>1A</th><th>MTD</th><th>QTD</th><th>YTD</th></tr>''']
     # Colonna a mercato: solo sui blocchi che hanno bond. Il valore a mercato NON entra
     # nei totali ne nei periodi — quelli restano ad accrual — e nemmeno nel 1G: un book
     # che porti a scadenza non deve avere quindici righe che ballano ogni giorno.
@@ -454,7 +478,7 @@ def scheda(v, b, tot_eur, per, cmt=''):
         return (f'<td>{f(val + dm)}<br><span class="w {k(dm)}">{f(dm, "+")}</span></td>')
     celcat = lambda d: ''.join(
         (f'<td class="{k(d[x])}">{p(d[x])}</td>' if d.get(x) is not None
-         else '<td class="w">—</td>') for x in ('MTD', 'QTD', 'YTD'))
+         else '<td class="w">—</td>') for x in ('1A', 'MTD', 'QTD', 'YTD'))
     first = True
     for cat in ORD:
         c = b['cat'].get(cat)
@@ -465,35 +489,35 @@ def scheda(v, b, tot_eur, per, cmt=''):
         ini = c.get('inizio_eur') if cat == 'Cash' else c['inizio']
         sep = '' if first else ' sep'; first = False
         h.append(f'''<tr class="cat{sep}"><td><span class="dot" style="background:var({COL[cat]})"></span>{cat}<br><span class="w">{sub}</span></td>
-<td>{f(c['val'])}</td>{tdm(c['val'], c.get('dmkt'))}<td class="{k(ini)}">{p(ini)}</td><td class="{k(c['d'])}">{p(c['d'])}</td>
+<td>{f(c['val'])}</td>{tdm(c['val'], c.get('dmkt'))}<td class="{k(ini)}">{p(ini)}</td>
 {celcat(c.get('per') or {})}</tr>''')
         for it in sorted(c['it'], key=lambda x: -x['val'])[:6]:
             if it.get('manca'):
                 h.append(f'''<tr class="it"><td>{it['nome']}</td><td colspan="{7 if mk else 6}" style="text-align:right;color:var(--warn)">prezzo non recuperato</td></tr>'''); continue
             extra = ''
             if it.get('ytm') is not None and cat == 'Obbligazionario':
-                extra = f'<span class="w"> {it["ytm"]*100:.2f}%</span>'
+                extra = f'<span class="w"> {it["ytm"]*100:.2f}%</span>' + rating_breve(it['nome'])
                 if it.get('incassato'): extra += f'<span class="w"> · incassate {f(it["incassato"])}</span>'
             if it.get('nav'): extra = f'<span class="w"> NAV {it["nav"]:.2f}</span>'
             if it.get('cuscino') is not None: extra = f'<span class="w"> barriera −{it["cuscino"]*100:.0f}%</span>'
             h.append(f'''<tr class="it"><td>{breve(it['nome'])[:24]}{extra}</td><td>{f(it['val'])}</td>
 {tdm(it['val'], (it['mkt'] - it['val']) if it.get('mkt') is not None else None)}
-<td class="{k(it['inizio'])}">{p(it['inizio'])}</td><td class="{k(it['d'])}">{p(it['d'])}</td><td colspan="3"></td></tr>''')
+<td class="{k(it['inizio'])}">{p(it['inizio'])}</td><td colspan="4"></td></tr>''')
     pl, pe = b.get('per_loc') or {}, b.get('per_eur') or {}
-    cel = lambda d: ''.join(f'<td class="{k(d.get(x))}">{p(d.get(x))}</td>' for x in ('MTD','QTD','YTD'))
+    cel = lambda d: ''.join(f'<td class="{k(d.get(x))}">{p(d.get(x))}</td>' for x in ('1A','MTD','QTD','YTD'))
     h.append(f'''<tr class="tot"><td>Totale in {v}</td><td>{f(b['val'])}</td>{tdm(b['val'], b.get('dmkt'))}
-<td class="{k(b['inizio_tot'])}">{p(b['inizio_tot'])}</td><td class="{k(b['d_loc'])}">{p(b['d_loc'])}</td>
+<td class="{k(b['inizio_tot'])}">{p(b['inizio_tot'])}</td>
 {cel(pl)}</tr>''')
     if v != 'EUR':
         fxp = {x: (pe.get(x) - pl.get(x)) if (pe.get(x) is not None and pl.get(x) is not None) else None
-               for x in ('MTD','QTD','YTD')}
+               for x in ('1A','MTD','QTD','YTD')}
         fxb = b['val_eur'] / b['val'] if b['val'] else 1.0
         h.append(f'''<tr class="eur"><td>letto in EUR</td><td>{f(b['val_eur'])}</td>{tdm(b['val_eur'], (b.get('dmkt') or 0) * fxb)}
-<td class="{k(b.get('inizio_eur'))}">{p(b.get('inizio_eur'))}</td><td class="{k(b['d_eur'])}">{p(b['d_eur'])}</td>
+<td class="{k(b.get('inizio_eur'))}">{p(b.get('inizio_eur'))}</td>
 {cel(pe)}</tr>
 <tr class="eur"><td>di cui effetto cambio</td><td></td>{'<td></td>' if mk else ''}
 <td class="{k((b.get('inizio_eur') or 0)-b['inizio_tot']) if b.get('inizio_eur') is not None else 'nd'}">{p((b['inizio_eur']-b['inizio_tot']) if b.get('inizio_eur') is not None else None)}</td>
-<td class="{k(b['fx_eff'])}">{p(b['fx_eff'])}</td>{cel(fxp)}</tr>''')
+{cel(fxp)}</tr>''')
     h.append('</table></div>')
     if cmt: h.append(f'<div class="cmt">{cmt}</div>')
     if b.get('cassa12'):
@@ -502,7 +526,54 @@ def scheda(v, b, tot_eur, per, cmt=''):
     h.append('</div>')
     return ''.join(h)
 
-def render(B, FX, FXP, oggi, ora, pos, per, storico, fs=None, dcus=None):
+def riepilogo_valute(B, tot_eur, prev_eur, ini_tot, per, dprec=None):
+    """Prima pagina: il totale spiegato dalle tre valute, tutto letto in euro.
+
+    La colonna Contributo e la differenza in euro fra oggi e il punto precedente,
+    quindi le tre righe sommano ESATTAMENTE alla riga del totale: e il controllo che
+    il colpo d'occhio deve superare. Le percentuali invece non si sommano, perche
+    ognuna e calcolata sulla propria base: per quello c'e il peso accanto."""
+    # Le colonne sono le stesse di tutti gli altri prospetti — Inizio, 1A, MTD, QTD,
+    # YTD — perche un report si legge confrontando le righe fra una tabella e l'altra,
+    # e una colonna che c'e in una scheda e non in prima pagina costringe a cercarla.
+    # Ci stanno tutte dentro i 440 px con la classe .riep, che stringe font e passi.
+    # Il contributo in euro, cioe la colonna che somma al totale, sta nel commento qui
+    # sotto: in tabella sarebbe la nona colonna e non entrerebbe.
+    h = ['''<table class="num riep riep1" style="margin-top:11px">
+<tr><th>Rendimento EUR</th><th>Peso</th><th>Valore</th><th>Inizio</th><th>1A</th>
+<th>MTD</th><th>QTD</th><th>YTD</th></tr>''']
+    cel = lambda d: ''.join(f'<td class="{k(d.get(x))}">{p(d.get(x))}</td>'
+                            for x in ('1A', 'MTD', 'QTD', 'YTD'))
+    for v in ['CHF', 'EUR', 'USD']:
+        if v not in B or not B[v]['val']: continue
+        b = B[v]
+        h.append(f'''<tr class="cat"><td>{v}</td><td>{b['val_eur']/tot_eur*100:.1f}%</td>
+<td>{f(b['val_eur'])}</td><td class="{k(b.get('inizio_eur'))}">{p(b.get('inizio_eur'))}</td>
+{cel(b.get('per_eur') or {})}</tr>''')
+    h.append(f'''<tr class="tot"><td>Totale portafoglio</td><td>100.0%</td>
+<td>{f(tot_eur)}</td><td class="{k(ini_tot)}">{p(ini_tot)}</td>
+{cel(per)}</tr></table>''')
+    return ''.join(h)
+
+
+def commento_periodo(B, tot_eur, prev_eur, dprec, oggi):
+    """Una riga sull'andamento del tratto appena chiuso. Questo report si gira una
+    volta al mese: il movimento della singola seduta non interessa, interessa come e
+    andato il periodo fra un punto e l'altro, che di norma e il mese."""
+    d = tot_eur - prev_eur
+    quando = (f"Dal {date.fromisoformat(dprec).strftime('%d.%m')} al {oggi.strftime('%d.%m')}"
+              if dprec else 'Nel periodo')
+    pezzi = []
+    for v in ['CHF', 'EUR', 'USD']:
+        if v not in B or not B[v]['val']: continue
+        b = B[v]
+        pezzi.append(f"{v} {f(b['val_eur'] - b['prev_eur'], '+')} ({p(b['d_eur'])}%)")
+    return (f"{quando} il portafoglio ha {'guadagnato' if d >= 0 else 'perso'} "
+            f"<b>{f(abs(d))} EUR</b> ({p(d / prev_eur if prev_eur else 0)}%), "
+            f"letto in euro: {' · '.join(pezzi)}.")
+
+
+def render(B, FX, FXP, oggi, ora, pos, per, storico, fs=None, dcus=None, oss=None, dprec=None):
     dcus = dcus or {}
     tot_eur  = sum(b['val_eur'] for b in B.values())
     prev_eur = sum(b['prev_eur'] for b in B.values())
@@ -530,14 +601,9 @@ def render(B, FX, FXP, oggi, ora, pos, per, storico, fs=None, dcus=None):
 <span class="chip num">da inizio {f(pl_eur, '+')} EUR</span></div>
 {irr_blocco(fs, tot_eur, oggi)}
 {mercato_riga(B, FX, tot_eur)}
-<table class="num" style="margin-top:11px">
-<tr><th>Rendimento EUR</th><th>Inizio</th><th>1G</th><th>MTD</th><th>QTD</th><th>YTD</th></tr>
-<tr class="tot" style="border-top:1px solid var(--grid)"><td>Totale portafoglio</td>
-<td class="{k(ini_tot)}">{p(ini_tot)}</td><td class="{k(d_pct)}">{p(d_pct)}</td>
-<td class="{k(per.get('MTD'))}">{p(per.get('MTD'))}</td>
-<td class="{k(per.get('QTD'))}">{p(per.get('QTD'))}</td>
-<td class="{k(per.get('YTD'))}">{p(per.get('YTD'))}</td></tr></table>
-<div class="cmt cmt0">{attribuzione(B, FX)}</div>
+{riepilogo_valute(B, tot_eur, prev_eur, ini_tot, per, dprec)}
+<div class="cmt cmt0">{commento_periodo(B, tot_eur, prev_eur, dprec, oggi)}</div>
+<div class="cmt">{attribuzione(B, FX)}</div>
 <div class="accr"><span>CHF/EUR <b class="num">{FX['CHF']:.4f}</b> <span class="w">EUR/CHF {1/FX['CHF']:.4f}</span> · USD/EUR <b class="num">{FX['USD']:.4f}</b></span>
 <span class="num">su {f(netto)} conferiti{f" · {rendimento(fs, tot_eur, oggi)[1]} giorni" if fs and fs.get('esterni_eur') else ""}</span></div></div>''')
     al = allerta(B, FX, FXP, dcus, pos)
@@ -562,15 +628,16 @@ def render(B, FX, FXP, oggi, ora, pos, per, storico, fs=None, dcus=None):
         if not S.get(cat): continue
         h.append(f'<span><span class="dot" style="background:var({COL[cat]})"></span>{cat} {f(S[cat])}</span>')
     h.append('</div></div>')
-    h.append(sez_fisco(pos))
+    h.append(sez_fisco(pos, fs))
+    h.append(osservatorio(oss))
     h.append(f'''<p class="note">
 <b>Inizio</b>: P&amp;L sul capitale investito, cassa inclusa e realizzi compresi ({f(real,'+')} EUR dalle chiusure del 21.08).<br>
 <b>Obbligazionario</b> a costo ammortizzato sul rendimento di carico, mai a mercato.<br>
 <b>Cash</b>: il rendimento è solo effetto cambio dal carico medio; in valuta locale è zero per costruzione.<br>
 <b>Cassa attesa</b>: cedole dei bond al loro YTM più cedole dei certificati, sui prossimi 12 mesi.<br>
-<b>MTD, QTD e YTD</b> sono TWR sulla composizione storica del portafoglio, ricostruita dagli estratti conto:
+<b>1A, MTD, QTD e YTD</b> sono TWR sulla composizione storica del portafoglio, ricostruita dagli estratti conto:
 partono dal 31.12.2025 e includono gli strumenti nel frattempo usciti. Le date da cui si misura sono l'ultimo
-fine mese, l'ultimo fine trimestre e il 31.12 precedente.<br>
+fine mese, l'ultimo fine trimestre, il 31.12 precedente e la stessa data di un anno fa. La serie di punti non è continua: quando a dodici mesi esatti non c'è un punto, 1A prende il più vicino entro venti giorni, e se non c'è nemmeno quello scrive un trattino.<br>
 <b>Categorie</b>: il rendimento è per contenitore, con Modified Dietz sui capitali che entrano ed escono —
 dentro un blocco le categorie se li scambiano di continuo e un rapporto di valori non basterebbe. La serie del
 contenitore è continua, gli strumenti dentro no: i Certificati CHF al 30.06 erano ADYISQ, oggi sono i due
@@ -702,16 +769,13 @@ def allerta(B, FX, FXP, dcus, pos):
             if c < 0.20: A.append(('crit', f"{it['nome']}: cuscino {c*100:.1f}%, barriera {it['barriera']:.2f}"))
             d = dcus.get(it.get('tk'))
             if d is not None and d <= -0.03:
-                A.append(('warn', f"{it['nome']}: cuscino {abs(d)*100:.1f} punti in una seduta"))
+                A.append(('warn', f"{it['nome']}: cuscino {abs(d)*100:.1f} punti nel periodo"))
             if it.get('gg', 999) <= 60: A.append(('warn', f"{it['nome']} scade fra {it['gg']} giorni"))
-        for cat, c in b['cat'].items():
-            for it in c['it']:
-                if abs(it.get('d', 0)) >= 0.04:
-                    A.append(('warn', f"{breve(it['nome'])}: {p(it['d'])}% in giornata"))
-    for v in ('CHF', 'USD'):
-        if v in FX and v in FXP and FXP[v]:
-            x = FX[v] / FXP[v] - 1
-            if abs(x) >= 0.005: A.append(('warn', f"EUR/{v} {p(-x)}% in giornata"))
+    # Niente righe sul movimento della singola seduta, ne sui titoli ne sul cambio:
+    # questo report si gira una volta al mese, il tratto fra due punti e lungo e su un
+    # mese qualunque titolo supera il 4% senza che sia una notizia. Qui restano solo
+    # le cose strutturali — barriere vicine, scadenze — e l'andamento del periodo sta
+    # nel commento della prima pagina.
     if not A: return ''
     h = ['<div class="card alr"><h2>Da guardare</h2>']
     for cls, t in A[:6]:
@@ -720,7 +784,48 @@ def allerta(B, FX, FXP, dcus, pos):
 
 
 # ───────────────────── posizione fiscale su cedole e dividendi ─────────────────────
-def sez_fisco(pos):
+RATING = {}          # riempito da main() con posizioni.rating.emittenti
+
+
+def rating_breve(nome):
+    """Il rating dell'emittente accanto al nome del bond. Chiave = primo token del
+    nome, la stessa convenzione con cui nota.py cerca gli spread creditizi. Si stampa
+    S&P se c'e, altrimenti Moody's: due sigle sulla stessa riga non ci stanno su un
+    telefono, e la tabella completa a tre agenzie sta in dati/rating.json."""
+    r = RATING.get(nome.split()[0])
+    if not r: return ''
+    sp, mo = r.get('sp') or '', r.get('moodys') or ''
+    vuoti = ('n.d.', 'da verificare', 'non quotato', '')
+    v = sp if sp not in vuoti else (mo if mo not in vuoti else '')
+    if not v:
+        v = 'senza rating' if sp == 'non quotato' else 'rating n.d.'
+    return f'<span class="w"> · {v}</span>'
+
+
+MINIERE = {'FCX': 'Freeport-McMoRan', 'NEM': 'Newmont',
+           'ABX': 'Barrick Mining · Toronto', 'B': 'Barrick Mining · New York'}
+
+
+def osservatorio(oss):
+    """Gold miners: NON sono in portafoglio e non entrano in nessun totale. Stanno
+    nella watchlist Swissquote e il report li espone perche Marco li guarda. Il 1G e
+    calcolato sulla serie propria dell'osservatorio, non sulla variazione dichiarata
+    dal CSV, che su parecchie righe e vuota."""
+    if not oss: return ''
+    h = ['<div class="card"><h2>Gold miners · osservatorio</h2>',
+         '<table class="num"><tr><th></th><th>Ultimo</th><th>1G</th></tr>']
+    for r in oss:
+        d = (r['px'] / r['prev'] - 1) if r.get('prev') else None
+        h.append(f'''<tr class="cat"><td>{r['tk']}<br><span class="w">{r['nome']}</span></td>
+<td>{f(r['px'])}<br><span class="w">{r['val']}</span></td>
+<td class="{k(d)}">{p(d) if d is not None else '—'}</td></tr>''')
+    h.append('</table><div class="crtnote">Non sono in portafoglio: nessuno di questi '
+             'numeri entra nel patrimonio, nei blocchi o nel rendimento. ABX e B sono '
+             'la stessa societa su due borse, in valute diverse.</div></div>')
+    return ''.join(h)
+
+
+def sez_fisco(pos, fs=None):
     """Ritenute gia subite sugli incassi, divise per quello che torna indietro e
     quello che resta. Serve a leggere il rendimento in due modi: al netto come lo
     vedi sul conto, e al lordo del recuperabile, che e il rendimento vero se la
@@ -750,6 +855,13 @@ def sez_fisco(pos):
     us_l, us_t = t.get('us_lordo_usd', 0), t.get('us_trattenuto_usd', 0)
     al = f' <span class="w">{us_t/us_l*100:.0f}% su {us_l:.2f} USD lordi</span>' if us_l else ''
     h.append(f'<tr class="it"><td>USA su dividendi</td><td>{f(c_us)}</td><td class="w">{al}</td></tr>')
+    if fs and (fs.get('prelevato') or fs.get('costi_conto')):
+        h.append(f'<tr class="cat sep"><td>Costi di conto</td>'
+                 f'<td class="dn">−{f(fs.get("costi_conto", 0))}</td>'
+                 f'<td class="w">custodia, estratto fiscale · dentro il rendimento</td></tr>')
+        h.append(f'<tr class="cat"><td>Prelievi personali</td>'
+                 f'<td>−{f(fs.get("prelevato", 0))}</td>'
+                 f'<td class="w">carta di debito · fuori dal rendimento</td></tr>')
     h.append('</table>')
     if us_l and us_t / us_l > 0.20:
         h.append('<div class="crtnote">Sui dividendi USA e trattenuto il '
@@ -791,7 +903,7 @@ CSS_APP = """
 @media (prefers-reduced-motion:reduce){.tab{transition:none}}
 """
 
-def render_app(B, FX, FXP, oggi, ora, pos, per, fs=None, dcus=None):
+def render_app(B, FX, FXP, oggi, ora, pos, per, fs=None, dcus=None, oss=None, dprec=None):
     """Stessi numeri, ma organizzati per la consultazione: intestazione sempre
     visibile e un pannello per volta invece di una colonna unica."""
     dcus = dcus or {}
@@ -821,6 +933,7 @@ def render_app(B, FX, FXP, oggi, ora, pos, per, fs=None, dcus=None):
   <div class="per num">
     <div class="irrcell"><span>IRR annuo</span><b class="{k(irr_r)}">{p(irr_r)}</b></div>
     <div><span>Inizio</span><b class="{k(ini)}">{p(ini)}</b></div>
+    <div><span>1A</span><b class="{k(per.get('1A'))}">{p(per.get('1A'))}</b></div>
     <div><span>MTD</span><b class="{k(per.get('MTD'))}">{p(per.get('MTD'))}</b></div>
     <div><span>QTD</span><b class="{k(per.get('QTD'))}">{p(per.get('QTD'))}</b></div>
     <div><span>YTD</span><b class="{k(per.get('YTD'))}">{p(per.get('YTD'))}</b></div>
@@ -835,6 +948,8 @@ def render_app(B, FX, FXP, oggi, ora, pos, per, fs=None, dcus=None):
     if cert:
         cls, _ = fascia(peggior) if peggior is not None else ('good', '')
         tabs.append(('cert', 'Certificati', f'<span class="pip" style="background:var(--{cls})"></span>'))
+    if oss:
+        tabs.append(('oro', 'Gold miners', ''))
     if al:
         tabs.append(('alert', f'Da guardare', f'<span class="pip" style="background:var(--warn)"></span>'))
 
@@ -850,8 +965,9 @@ def render_app(B, FX, FXP, oggi, ora, pos, per, fs=None, dcus=None):
         fxv = b['val_eur'] / b['val'] if b['val'] else 1
         for cat, c in b['cat'].items(): S[cat] += c['val'] * fxv
     h.append(f'''<div class="panel" id="p-sintesi" role="tabpanel" aria-labelledby="t-sintesi">
-<div class="card"><h2>Il movimento di oggi</h2>
-<div style="font-size:12px;color:var(--ink-2);line-height:1.5">{attribuzione(B, FX)}</div>
+<div class="card"><h2>Come è andato il periodo</h2>
+<div style="font-size:12px;color:var(--ink-2);line-height:1.5">{commento_periodo(B, tot, prev, dprec, oggi)}</div>
+<div style="font-size:12px;color:var(--ink-2);line-height:1.5;margin-top:6px">{attribuzione(B, FX)}</div>
 {mercato_riga(B, FX, tot)}
 <div class="accr"><span>CHF/EUR <b class="num">{FX['CHF']:.4f}</b> <span class="w">EUR/CHF {1/FX['CHF']:.4f}</span> · USD/EUR <b class="num">{FX['USD']:.4f}</b></span>
 <span class="num">conferiti {f(cfr) if cfr else '—'} EUR · {gg if gg else '—'} gg</span></div></div>
@@ -865,15 +981,9 @@ def render_app(B, FX, FXP, oggi, ora, pos, per, fs=None, dcus=None):
         if not S.get(cat): continue
         h.append(f'<span><span class="dot" style="background:var({COL[cat]})"></span>{cat} {f(S[cat])}</span>')
     h.append('</div></div>')
-    h.append(f'''<div class="card"><h2>Per valuta</h2><table class="num">
-<tr><th></th><th>Valore EUR</th><th>Peso</th><th>1G</th><th>YTD</th></tr>''')
-    for v in ['CHF', 'EUR', 'USD']:
-        if v not in B or not B[v]['val']: continue
-        b = B[v]; pe = b.get('per_eur') or {}
-        h.append(f'''<tr class="cat"><td>{v}</td><td>{f(b['val_eur'])}</td>
-<td>{b['val_eur']/tot*100:.1f}%</td><td class="{k(b['d_eur'])}">{p(b['d_eur'])}</td>
-<td class="{k(pe.get('YTD'))}">{p(pe.get('YTD'))}</td></tr>''')
-    h.append('</table></div>' + sez_fisco(pos) + '</div>')
+    h.append('<div class="card"><h2>Per valuta</h2>'
+             + riepilogo_valute(B, tot, prev, ini, per, dprec) + '</div>')
+    h.append(sez_fisco(pos, fs) + '</div>')
 
     # un pannello per valuta
     for v in ['CHF', 'EUR', 'USD']:
@@ -882,6 +992,9 @@ def render_app(B, FX, FXP, oggi, ora, pos, per, fs=None, dcus=None):
                  + scheda(v, B[v], tot, per, attrib_blocco(B[v], v)) + '</div>')
     if cert:
         h.append(f'<div class="panel" id="p-cert" role="tabpanel" aria-labelledby="t-cert" hidden>{cert}</div>')
+    if oss:
+        h.append('<div class="panel" id="p-oro" role="tabpanel" aria-labelledby="t-oro" '
+                 'hidden>' + osservatorio(oss) + '</div>')
     if al:
         h.append(f'<div class="panel" id="p-alert" role="tabpanel" aria-labelledby="t-alert" hidden>{al}</div>')
 
@@ -927,6 +1040,8 @@ def main():
 
     D   = load('dati.json') or {}
     pos = D['posizioni']; pz = load('prezzi2.json')
+    global RATING
+    RATING = (pos.get('rating') or {}).get('emittenti', {})
     S_prec = D.get('serie', {})
 
     # ── rete di sicurezza: prezzo assente o fuori scala -> uso l'ultimo buono ──
@@ -985,13 +1100,26 @@ def main():
     Per = periodi(B, tot, D['riferimenti'], oggi)
     S_new, dcus = serie(B, oggi, FX, S_prec, tot)
 
+    # Osservatorio gold miners: watchlist, non portafoglio. Serie propria in
+    # D['_watchlist'], perche questi ticker non stanno in D['serie'].
+    WL = pz.get('_watchlist') or {}
+    stor = D.setdefault('_watchlist', {})
+    gp = [g for g in sorted(stor) if g < oggi.isoformat()]
+    pre = stor.get(gp[-1], {}) if gp else {}
+    oss = [{'tk': t, 'nome': n, 'px': WL[t]['px'], 'val': WL[t].get('val', '?'),
+            'prev': pre.get(t)} for t, n in MINIERE.items() if t in WL]
+    stor[oggi.isoformat()] = {t: WL[t]['px'] for t in MINIERE if t in WL}
+    for g in sorted(stor)[:-40]: stor.pop(g)
+
     html = render(B, FX, FXP, oggi, ora, pos,
-                          {k: Per['TOT'][k] for k in ('MTD', 'QTD', 'YTD')},
-                          None, D.get('flussi_sintesi'), dcus)
+                          {k: Per['TOT'][k] for k in ('1A', 'MTD', 'QTD', 'YTD')},
+                          None, D.get('flussi_sintesi'), dcus, oss,
+                          gg_prec[-1] if gg_prec else None)
     open(P('report.html'), 'w').write(html)
-    per3 = {x: Per['TOT'][x] for x in ('MTD', 'QTD', 'YTD')}
+    per3 = {x: Per['TOT'][x] for x in ('1A', 'MTD', 'QTD', 'YTD')}
     open(P('app.html'), 'w').write(
-        render_app(B, FX, FXP, oggi, ora, pos, per3, D.get('flussi_sintesi'), dcus))
+        render_app(B, FX, FXP, oggi, ora, pos, per3, D.get('flussi_sintesi'), dcus, oss,
+                   gg_prec[-1] if gg_prec else None))
     D['serie'] = S_new
     json.dump(D, open(P('dati.json'), 'w'), ensure_ascii=False, separators=(',', ':'))
 
