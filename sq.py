@@ -472,7 +472,7 @@ def scheda(v, b, tot_eur, per, cmt=''):
                 h.append(f'''<tr class="it"><td>{it['nome']}</td><td colspan="{7 if mk else 6}" style="text-align:right;color:var(--warn)">prezzo non recuperato</td></tr>'''); continue
             extra = ''
             if it.get('ytm') is not None and cat == 'Obbligazionario':
-                extra = f'<span class="w"> {it["ytm"]*100:.2f}%</span>' + rating_breve(it['nome'])
+                extra = f'<span class="w"> {it["ytm"]*100:.2f}%</span>'
                 if it.get('incassato'): extra += f'<span class="w"> · incassate {f(it["incassato"])}</span>'
             if it.get('nav'): extra = f'<span class="w"> NAV {it["nav"]:.2f}</span>'
             if it.get('cuscino') is not None: extra = f'<span class="w"> barriera −{it["cuscino"]*100:.0f}%</span>'
@@ -502,7 +502,7 @@ def scheda(v, b, tot_eur, per, cmt=''):
     h.append('</div>')
     return ''.join(h)
 
-def render(B, FX, FXP, oggi, ora, pos, per, storico, fs=None, dcus=None, oss=None):
+def render(B, FX, FXP, oggi, ora, pos, per, storico, fs=None, dcus=None):
     dcus = dcus or {}
     tot_eur  = sum(b['val_eur'] for b in B.values())
     prev_eur = sum(b['prev_eur'] for b in B.values())
@@ -562,8 +562,7 @@ def render(B, FX, FXP, oggi, ora, pos, per, storico, fs=None, dcus=None, oss=Non
         if not S.get(cat): continue
         h.append(f'<span><span class="dot" style="background:var({COL[cat]})"></span>{cat} {f(S[cat])}</span>')
     h.append('</div></div>')
-    h.append(sez_fisco(pos, fs))
-    h.append(osservatorio(oss))
+    h.append(sez_fisco(pos))
     h.append(f'''<p class="note">
 <b>Inizio</b>: P&amp;L sul capitale investito, cassa inclusa e realizzi compresi ({f(real,'+')} EUR dalle chiusure del 21.08).<br>
 <b>Obbligazionario</b> a costo ammortizzato sul rendimento di carico, mai a mercato.<br>
@@ -721,48 +720,7 @@ def allerta(B, FX, FXP, dcus, pos):
 
 
 # ───────────────────── posizione fiscale su cedole e dividendi ─────────────────────
-RATING = {}          # riempito da main() con posizioni.rating.emittenti
-
-
-def rating_breve(nome):
-    """Il rating dell'emittente accanto al nome del bond. Chiave = primo token del
-    nome, la stessa convenzione con cui nota.py cerca gli spread creditizi. Si stampa
-    S&P se c'e, altrimenti Moody's: due sigle sulla stessa riga non ci stanno su un
-    telefono, e la tabella completa a tre agenzie sta in dati/rating.json."""
-    r = RATING.get(nome.split()[0])
-    if not r: return ''
-    sp, mo = r.get('sp') or '', r.get('moodys') or ''
-    vuoti = ('n.d.', 'da verificare', 'non quotato', '')
-    v = sp if sp not in vuoti else (mo if mo not in vuoti else '')
-    if not v:
-        v = 'senza rating' if sp == 'non quotato' else 'rating n.d.'
-    return f'<span class="w"> · {v}</span>'
-
-
-MINIERE = {'FCX': 'Freeport-McMoRan', 'NEM': 'Newmont',
-           'ABX': 'Barrick Mining · Toronto', 'B': 'Barrick Mining · New York'}
-
-
-def osservatorio(oss):
-    """Gold miners: NON sono in portafoglio e non entrano in nessun totale. Stanno
-    nella watchlist Swissquote e il report li espone perche Marco li guarda. Il 1G e
-    calcolato sulla serie propria dell'osservatorio, non sulla variazione dichiarata
-    dal CSV, che su parecchie righe e vuota."""
-    if not oss: return ''
-    h = ['<div class="card"><h2>Gold miners · osservatorio</h2>',
-         '<table class="num"><tr><th></th><th>Ultimo</th><th>1G</th></tr>']
-    for r in oss:
-        d = (r['px'] / r['prev'] - 1) if r.get('prev') else None
-        h.append(f'''<tr class="cat"><td>{r['tk']}<br><span class="w">{r['nome']}</span></td>
-<td>{f(r['px'])}<br><span class="w">{r['val']}</span></td>
-<td class="{k(d)}">{p(d) if d is not None else '—'}</td></tr>''')
-    h.append('</table><div class="crtnote">Non sono in portafoglio: nessuno di questi '
-             'numeri entra nel patrimonio, nei blocchi o nel rendimento. ABX e B sono '
-             'la stessa societa su due borse, in valute diverse.</div></div>')
-    return ''.join(h)
-
-
-def sez_fisco(pos, fs=None):
+def sez_fisco(pos):
     """Ritenute gia subite sugli incassi, divise per quello che torna indietro e
     quello che resta. Serve a leggere il rendimento in due modi: al netto come lo
     vedi sul conto, e al lordo del recuperabile, che e il rendimento vero se la
@@ -792,13 +750,6 @@ def sez_fisco(pos, fs=None):
     us_l, us_t = t.get('us_lordo_usd', 0), t.get('us_trattenuto_usd', 0)
     al = f' <span class="w">{us_t/us_l*100:.0f}% su {us_l:.2f} USD lordi</span>' if us_l else ''
     h.append(f'<tr class="it"><td>USA su dividendi</td><td>{f(c_us)}</td><td class="w">{al}</td></tr>')
-    if fs and (fs.get('prelevato') or fs.get('costi_conto')):
-        h.append(f'<tr class="cat sep"><td>Costi di conto</td>'
-                 f'<td class="dn">−{f(fs.get("costi_conto", 0))}</td>'
-                 f'<td class="w">custodia, estratto fiscale · dentro il rendimento</td></tr>')
-        h.append(f'<tr class="cat"><td>Prelievi personali</td>'
-                 f'<td>−{f(fs.get("prelevato", 0))}</td>'
-                 f'<td class="w">carta di debito · fuori dal rendimento</td></tr>')
     h.append('</table>')
     if us_l and us_t / us_l > 0.20:
         h.append('<div class="crtnote">Sui dividendi USA e trattenuto il '
@@ -840,7 +791,7 @@ CSS_APP = """
 @media (prefers-reduced-motion:reduce){.tab{transition:none}}
 """
 
-def render_app(B, FX, FXP, oggi, ora, pos, per, fs=None, dcus=None, oss=None):
+def render_app(B, FX, FXP, oggi, ora, pos, per, fs=None, dcus=None):
     """Stessi numeri, ma organizzati per la consultazione: intestazione sempre
     visibile e un pannello per volta invece di una colonna unica."""
     dcus = dcus or {}
@@ -884,8 +835,6 @@ def render_app(B, FX, FXP, oggi, ora, pos, per, fs=None, dcus=None, oss=None):
     if cert:
         cls, _ = fascia(peggior) if peggior is not None else ('good', '')
         tabs.append(('cert', 'Certificati', f'<span class="pip" style="background:var(--{cls})"></span>'))
-    if oss:
-        tabs.append(('oro', 'Gold miners', ''))
     if al:
         tabs.append(('alert', f'Da guardare', f'<span class="pip" style="background:var(--warn)"></span>'))
 
@@ -924,7 +873,7 @@ def render_app(B, FX, FXP, oggi, ora, pos, per, fs=None, dcus=None, oss=None):
         h.append(f'''<tr class="cat"><td>{v}</td><td>{f(b['val_eur'])}</td>
 <td>{b['val_eur']/tot*100:.1f}%</td><td class="{k(b['d_eur'])}">{p(b['d_eur'])}</td>
 <td class="{k(pe.get('YTD'))}">{p(pe.get('YTD'))}</td></tr>''')
-    h.append('</table></div>' + sez_fisco(pos, fs) + '</div>')
+    h.append('</table></div>' + sez_fisco(pos) + '</div>')
 
     # un pannello per valuta
     for v in ['CHF', 'EUR', 'USD']:
@@ -933,9 +882,6 @@ def render_app(B, FX, FXP, oggi, ora, pos, per, fs=None, dcus=None, oss=None):
                  + scheda(v, B[v], tot, per, attrib_blocco(B[v], v)) + '</div>')
     if cert:
         h.append(f'<div class="panel" id="p-cert" role="tabpanel" aria-labelledby="t-cert" hidden>{cert}</div>')
-    if oss:
-        h.append('<div class="panel" id="p-oro" role="tabpanel" aria-labelledby="t-oro" '
-                 'hidden>' + osservatorio(oss) + '</div>')
     if al:
         h.append(f'<div class="panel" id="p-alert" role="tabpanel" aria-labelledby="t-alert" hidden>{al}</div>')
 
@@ -981,8 +927,6 @@ def main():
 
     D   = load('dati.json') or {}
     pos = D['posizioni']; pz = load('prezzi2.json')
-    global RATING
-    RATING = (pos.get('rating') or {}).get('emittenti', {})
     S_prec = D.get('serie', {})
 
     # ── rete di sicurezza: prezzo assente o fuori scala -> uso l'ultimo buono ──
@@ -1041,24 +985,13 @@ def main():
     Per = periodi(B, tot, D['riferimenti'], oggi)
     S_new, dcus = serie(B, oggi, FX, S_prec, tot)
 
-    # Osservatorio gold miners: watchlist, non portafoglio. Serie propria in
-    # D['_watchlist'], perche questi ticker non stanno in D['serie'].
-    WL = pz.get('_watchlist') or {}
-    stor = D.setdefault('_watchlist', {})
-    gp = [g for g in sorted(stor) if g < oggi.isoformat()]
-    pre = stor.get(gp[-1], {}) if gp else {}
-    oss = [{'tk': t, 'nome': n, 'px': WL[t]['px'], 'val': WL[t].get('val', '?'),
-            'prev': pre.get(t)} for t, n in MINIERE.items() if t in WL]
-    stor[oggi.isoformat()] = {t: WL[t]['px'] for t in MINIERE if t in WL}
-    for g in sorted(stor)[:-40]: stor.pop(g)
-
     html = render(B, FX, FXP, oggi, ora, pos,
                           {k: Per['TOT'][k] for k in ('MTD', 'QTD', 'YTD')},
-                          None, D.get('flussi_sintesi'), dcus, oss)
+                          None, D.get('flussi_sintesi'), dcus)
     open(P('report.html'), 'w').write(html)
     per3 = {x: Per['TOT'][x] for x in ('MTD', 'QTD', 'YTD')}
     open(P('app.html'), 'w').write(
-        render_app(B, FX, FXP, oggi, ora, pos, per3, D.get('flussi_sintesi'), dcus, oss))
+        render_app(B, FX, FXP, oggi, ora, pos, per3, D.get('flussi_sintesi'), dcus))
     D['serie'] = S_new
     json.dump(D, open(P('dati.json'), 'w'), ensure_ascii=False, separators=(',', ':'))
 
